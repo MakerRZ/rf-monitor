@@ -25,6 +25,7 @@ button:disabled{opacity:.5;cursor:default}
 input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--bar)}
 select{font:inherit;width:100%;min-height:44px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
 #note{color:var(--dim);font-size:.9rem}
+#version{color:var(--dim);font-size:.8rem}#copy{margin-bottom:8px}
 #info{color:var(--dim);margin:8px 0 16px;font-size:.9rem}
 .g{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
 .g.new{background:var(--hot)}
@@ -46,12 +47,12 @@ pre{max-height:320px;overflow:auto;background:var(--card);border:1px solid var(-
 <input id="min" type="range" min="-115" max="-50" step="1" value="-100"><div id="note"></div></div>
 <div><label for="view" id="viewlabel"></label><select id="view"><option value="all"></option><option value="weather"></option><option value="known"></option></select></div></section>
 <div id="info"></div><div id="list"></div>
-<details><summary>Log</summary><pre id="log"></pre></details></main>
+<details><summary>Log</summary><button id="copy"></button><pre id="log"></pre></details><p id="version">Version 2</p></main>
 <script>
 const de=navigator.language.startsWith('de');
-const T=de?{min:'Mindeststärke',view:'Anzeigen',all:'Alle Signale',weather:'Wetterstationen und Unbekannte',known:'Nur erkannte Wetterstationen',saved:'Im ESP32 eingestellt.',send:'Wird übertragen …',local:'Filtert nur diese Anzeige. Für die Einstellung im ESP32 die aktuelle Firmware installieren.',offl:'Filtert nur diese Anzeige, bis der ESP32 verbunden ist.',hid:'ausgeblendet',con:'Mit USB verbinden',dis:'Trennen',save:'Als CSV speichern',clear:'Anzeige leeren',ask:'Alle Signale aus der Anzeige löschen?',sig:'Signale seit Verbindung',grp:'Gruppen',noise:'Rauschen',unk:'Unbekannt',raw:'Nicht lesbar',ago:'vor',
+const T=de?{min:'Mindeststärke',view:'Anzeigen',all:'Alle Signale',weather:'Wetterstationen und Unbekannte',known:'Nur erkannte Wetterstationen',saved:'Im ESP32 eingestellt.',send:'Wird übertragen …',local:'Filtert nur diese Anzeige. Für die Einstellung im ESP32 die aktuelle Firmware installieren.',offl:'Filtert nur diese Anzeige, bis der ESP32 verbunden ist.',hid:'ausgeblendet',miss:'nicht übertragen',copy:'Log kopieren',copied:'Kopiert',con:'Mit USB verbinden',dis:'Trennen',save:'Als CSV speichern',clear:'Anzeige leeren',ask:'Alle Signale aus der Anzeige löschen?',sig:'Signale seit Verbindung',grp:'Gruppen',noise:'Rauschen',unk:'Unbekannt',raw:'Nicht lesbar',ago:'vor',
 off:'Nicht verbunden.',wait:'Verbunden, warte auf Signale …',lost:'USB-Verbindung unterbrochen. Sobald der ESP32 wieder steckt, geht es weiter.',busy:'Der Anschluss lässt sich nicht öffnen. Ist er noch in einem anderen Programm offen, z. B. im Device Builder?',no:'Dieser Browser kann nicht auf USB zugreifen. Bitte Chrome, Edge oder Brave auf einem Computer oder Chrome auf Android verwenden.',https:'Als Datei geöffnet darf die Seite hier nicht auf USB zugreifen. Bitte über eine https-Adresse öffnen.'}
-:{min:'Minimum strength',view:'Show',all:'All signals',weather:'Weather stations and unknown',known:'Recognised weather stations only',saved:'Set in the ESP32.',send:'Sending …',local:'Only filters this view. Install the current firmware to change the setting in the ESP32.',offl:'Only filters this view until the ESP32 is connected.',hid:'hidden',con:'Connect USB',dis:'Disconnect',save:'Save as CSV',clear:'Clear view',ask:'Remove all signals from the view?',sig:'signals since connecting',grp:'groups',noise:'noise',unk:'Unknown',raw:'Not readable',ago:'last',
+:{min:'Minimum strength',view:'Show',all:'All signals',weather:'Weather stations and unknown',known:'Recognised weather stations only',saved:'Set in the ESP32.',send:'Sending …',local:'Only filters this view. Install the current firmware to change the setting in the ESP32.',offl:'Only filters this view until the ESP32 is connected.',hid:'hidden',miss:'lost on USB',copy:'Copy log',copied:'Copied',con:'Connect USB',dis:'Disconnect',save:'Save as CSV',clear:'Clear view',ask:'Remove all signals from the view?',sig:'signals since connecting',grp:'groups',noise:'noise',unk:'Unknown',raw:'Not readable',ago:'last',
 off:'Not connected.',wait:'Connected, waiting for signals …',lost:'USB connection lost. It continues as soon as the ESP32 is plugged in again.',busy:'The port cannot be opened. Is it still open in another program, e.g. the Device Builder?',no:'This browser cannot access USB. Please use Chrome, Edge or Brave on a computer or Chrome on Android.',https:'Opened as a file, this page may not access USB here. Please open it from an https address.'};
 const $=i=>document.getElementById(i);
 const num=(v,d)=>v.toLocaleString(de?'de-DE':'en-GB',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -68,7 +69,7 @@ const weather=g=>{
 document.documentElement.lang=de?'de':'en';
 $('save').textContent=T.save;$('clear').textContent=T.clear;
 
-let groups=new Map(),signals=[],noise=null,last=null,logLines=[],port=null,reader=null,wanted=false,status=T.off;
+let groups=new Map(),signals=[],missed=0,noise=null,last=null,logLines=[],port=null,reader=null,wanted=false,status=T.off;
 
 // Filter: the minimum strength is set in the ESP32, the selection only affects this view
 const OTHER=['Homematic','KNX RF / Wireless M-Bus S'];
@@ -118,7 +119,8 @@ function parse(raw){
     // Values such as "6.9 °C", "73 %" or "Wind 4.2 km/h"
     const vals={};
     for(const v of values)for(const [k,re] of Object.entries(FIELDS)){const r=v.match(re);if(r)vals[k]=+r[1];}
-    if(old&&count<=old.count){groups.clear();}  // the ESP32 was restarted or reset
+    if(old&&count<=old.count)groups.clear();  // the ESP32 was restarted or reset
+    else if(old)missed+=count-old.count-1;  // the ESP32 counted signals that never arrived here
     const g=groups.get(n)||{n,min:rssi,max:rssi,data:''};
     Object.assign(g,{count,rssi,freq:+m[4],ms:+m[5],rate:+(m[6]||0),name,seen:Date.now(),min:Math.min(g.min,rssi),max:Math.max(g.max,rssi)});
     Object.assign(g,vals);
@@ -129,7 +131,8 @@ function parse(raw){
     last.data=m[1].trim();const g=groups.get(last.g);if(g)g.data=last.data;
   }else if(m=text.match(/^\s*(\d+)x\s+#(\d+)\s+(-?\d+)\.\.\s*(-?\d+) dBm\s+([\d.]+) MHz\s+(\d+) ms\s+([\d.]+) kbit\/s\s+([0-9A-F]{4})\s+(\d+) s ago\s*(.*)$/)){
     // The summary also fills in groups from before the connection
-    const n=+m[2],g=groups.get(n)||{n,rssi:+m[4],data:''};
+    const n=+m[2],old=groups.get(n),g=old||{n,rssi:+m[4],data:''};
+    if(old&&+m[1]>old.count)missed+=+m[1]-old.count;
     Object.assign(g,{count:+m[1],min:+m[3],max:+m[4],freq:+m[5],ms:+m[6],rate:+m[7],name:m[10],seen:Date.now()-m[9]*1000});
     groups.set(n,g);
   }else if(m=text.match(/^---- \d+ signals.*\(noise (-?\d+) dBm\)/)){noise=+m[1];}
@@ -142,7 +145,7 @@ function draw(){
   $('note').textContent=!port?T.offl:device!==null?T.saved:tries>4?T.local:T.send;
   const list=[...groups.values()].filter(g=>shown(g.max,g.rate,g.name)).sort((a,b)=>b.count-a.count||a.n-b.n);
   const hidden=groups.size-list.length;
-  $('info').textContent=groups.size?(port?'':status+' ')+`${num(signals.length,0)} ${T.sig} · ${list.length} ${T.grp}${hidden?` (${hidden} ${T.hid})`:''}${noise===null?'':` · ${T.noise} ${noise} dBm`}`:status;
+  $('info').textContent=groups.size?(port?'':status+' ')+`${num(signals.length,0)} ${T.sig}${missed?` · ${num(missed,0)} ${T.miss}`:''} · ${list.length} ${T.grp}${hidden?` (${hidden} ${T.hid})`:''}${noise===null?'':` · ${T.noise} ${noise} dBm`}`:status;
   $('list').innerHTML=list.map(g=>{const ago=Math.max(0,(Date.now()-g.seen)/1000);
 return `<div class="g${ago<3?' new':''}"><div class="top"><span class="count">${num(g.count,0)}×</span>
 <span class="name">${esc(g.name)||(g.rate?T.unk:T.raw)} #${g.n}</span><span class="rssi">${num(g.rssi,0)} dBm</span></div>
@@ -173,13 +176,20 @@ class UsbPort{
       coding.setUint32(0,baudRate,true);coding.setUint8(6,8);
       await this.command(0x20,0,coding.buffer);
       await this.command(0x22,3);  // DTR and RTS together, a single one would reset the ESP32
-      this.readable=new ReadableStream({pull:async c=>{
-        try{
-          const res=await d.transferIn(input.endpointNumber,input.packetSize);
-          if(res.status==='stall')await d.clearHalt('in',input.endpointNumber);
-          c.enqueue(res.data?new Uint8Array(res.data.buffer,res.data.byteOffset,res.data.byteLength):new Uint8Array());
-        }catch(e){try{c.error(new DOMException('USB connection lost','NetworkError'));}catch(x){}}
-      }},{highWaterMark:0});
+      // The ESP32 only buffers 512 bytes and drops log lines when they are not collected in
+      // time. Several requests wait in parallel, so a slow phone does not lose data.
+      const queue=[],ask=()=>{const t=d.transferIn(input.endpointNumber,input.packetSize);t.catch(()=>{});queue.push(t);};
+      this.readable=new ReadableStream({
+        start(){for(let i=0;i<32;i++)ask();},
+        async pull(c){
+          try{
+            const res=await queue.shift();
+            if(res.status==='stall')await d.clearHalt('in',input.endpointNumber);
+            ask();
+            c.enqueue(res.data?new Uint8Array(res.data.buffer,res.data.byteOffset,res.data.byteLength):new Uint8Array());
+          }catch(e){try{c.error(new DOMException('USB connection lost','NetworkError'));}catch(x){}}
+        }
+      });
       this.writable=new WritableStream({write:b=>d.transferOut(output.endpointNumber,b)});
     }catch(e){await d.close().catch(()=>{});throw e;}
   }
@@ -240,7 +250,9 @@ $('connect').onclick=async()=>{
   try{p=await access.choose();}catch(e){return;}  // selection cancelled
   wanted=true;open(p);
 };
-$('clear').onclick=()=>{if(confirm(T.ask)){groups.clear();signals=[];last=null;draw();}};
+$('copy').textContent=T.copy;
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('info').textContent+'\n'+logLines.join('\n'));$('copy').textContent=T.copied;setTimeout(()=>$('copy').textContent=T.copy,2000);}catch(e){}};
+$('clear').onclick=()=>{if(confirm(T.ask)){groups.clear();signals=[];missed=0;last=null;draw();}};
 $('save').onclick=()=>{
   const cell=v=>`"${String(v).replace(/"/g,'""')}"`;
   const pad=v=>String(v).padStart(2,'0');

@@ -10,7 +10,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
-      const res = await fetch(e.request);
+      const res = await fetch(e.request.url, {cache: 'no-cache'});
       if (res.ok) await cache.put(e.request, res.clone());
       return res;
     } catch (err) {
