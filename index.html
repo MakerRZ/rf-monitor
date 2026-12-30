@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RF Sniffer USB</title>
+<!-- Shows the signals of the RF sniffer via USB, without WiFi and without internet.
+     Open this file in Chrome, Edge or Brave on a computer. On Android, open it in Chrome
+     from an https address. It reads the normal ESPHome log and
+     can change the minimum signal strength in the ESP32. -->
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f7;--card:#fff;--fg:#1b2126;--dim:#5d6871;--line:#dde1e5;--bar:#2f7fb8;--hot:#e4f2e8}
+@media(prefers-color-scheme:dark){:root{--bg:#14181b;--card:#1d2327;--fg:#e8ecef;--dim:#9aa5ad;--line:#323a40;--bar:#5aa9de;--hot:#21382a}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
+main{max-width:860px;margin:auto}
+h1{font-size:1.3rem;margin:0;flex:1}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+button{font:inherit;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#connect{background:var(--bar);border-color:var(--bar);color:#fff}
+@media(prefers-color-scheme:dark){#connect{color:#0d1a24}}
+#filter{display:flex;flex-wrap:wrap;gap:12px 24px;margin:16px 0 0;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+#filter>div{flex:1 1 260px;min-width:0}
+#filter label{display:flex;justify-content:space-between;font-weight:600}
+#filter output{font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--bar)}
+select{font:inherit;width:100%;min-height:44px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+#note{color:var(--dim);font-size:.9rem}
+#info{color:var(--dim);margin:8px 0 16px;font-size:.9rem}
+.g{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+.g.new{background:var(--hot)}
+.top{display:flex;gap:12px;align-items:baseline}
+.count{font-size:1.4rem;font-weight:600;min-width:3.2em;font-variant-numeric:tabular-nums}
+.name{font-weight:600;flex:1;overflow-wrap:anywhere}
+.rssi{white-space:nowrap;font-variant-numeric:tabular-nums}
+.bar{height:5px;border-radius:3px;background:var(--line);margin:8px 0}
+.bar i{display:block;height:100%;border-radius:3px;background:var(--bar)}
+.val{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px 12px;margin:0 0 8px}
+.val div{min-width:0}.val dt{color:var(--dim);font-size:.8rem}.val dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.meta{color:var(--dim);font-size:.9rem}
+code{display:block;margin-top:6px;font-size:.8rem;overflow-wrap:anywhere}
+details{margin-top:16px}summary{cursor:pointer;min-height:44px;line-height:44px}
+pre{max-height:320px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:.75rem;margin:0}
+</style></head><body><main>
+<header><h1>RF Sniffer USB</h1><button id="connect"></button><button id="save" disabled></button><button id="clear"></button></header>
+<section id="filter"><div><label for="min"><span id="minlabel"></span><output id="minval" for="min"></output></label>
+<input id="min" type="range" min="-115" max="-50" step="1" value="-100"><div id="note"></div></div>
+<div><label for="view" id="viewlabel"></label><select id="view"><option value="all"></option><option value="weather"></option><option value="known"></option></select></div></section>
+<div id="info"></div><div id="list"></div>
+<details><summary>Log</summary><pre id="log"></pre></details></main>
+<script>
+const de=navigator.language.startsWith('de');
+const T=de?{min:'Mindeststärke',view:'Anzeigen',all:'Alle Signale',weather:'Wetterstationen und Unbekannte',known:'Nur erkannte Wetterstationen',saved:'Im ESP32 eingestellt.',send:'Wird übertragen …',local:'Filtert nur diese Anzeige. Für die Einstellung im ESP32 die aktuelle Firmware installieren.',offl:'Filtert nur diese Anzeige, bis der ESP32 verbunden ist.',hid:'ausgeblendet',con:'Mit USB verbinden',dis:'Trennen',save:'Als CSV speichern',clear:'Anzeige leeren',ask:'Alle Signale aus der Anzeige löschen?',sig:'Signale seit Verbindung',grp:'Gruppen',noise:'Rauschen',unk:'Unbekannt',raw:'Nicht lesbar',ago:'vor',
+off:'Nicht verbunden.',wait:'Verbunden, warte auf Signale …',lost:'USB-Verbindung unterbrochen. Sobald der ESP32 wieder steckt, geht es weiter.',busy:'Der Anschluss lässt sich nicht öffnen. Ist er noch in einem anderen Programm offen, z. B. im Device Builder?',no:'Dieser Browser kann nicht auf USB zugreifen. Bitte Chrome, Edge oder Brave auf einem Computer oder Chrome auf Android verwenden.',https:'Als Datei geöffnet darf die Seite hier nicht auf USB zugreifen. Bitte über eine https-Adresse öffnen.'}
+:{min:'Minimum strength',view:'Show',all:'All signals',weather:'Weather stations and unknown',known:'Recognised weather stations only',saved:'Set in the ESP32.',send:'Sending …',local:'Only filters this view. Install the current firmware to change the setting in the ESP32.',offl:'Only filters this view until the ESP32 is connected.',hid:'hidden',con:'Connect USB',dis:'Disconnect',save:'Save as CSV',clear:'Clear view',ask:'Remove all signals from the view?',sig:'signals since connecting',grp:'groups',noise:'noise',unk:'Unknown',raw:'Not readable',ago:'last',
+off:'Not connected.',wait:'Connected, waiting for signals …',lost:'USB connection lost. It continues as soon as the ESP32 is plugged in again.',busy:'The port cannot be opened. Is it still open in another program, e.g. the Device Builder?',no:'This browser cannot access USB. Please use Chrome, Edge or Brave on a computer or Chrome on Android.',https:'Opened as a file, this page may not access USB here. Please open it from an https address.'};
+const $=i=>document.getElementById(i);
+const num=(v,d)=>v.toLocaleString(de?'de-DE':'en-GB',{minimumFractionDigits:d,maximumFractionDigits:d});
+const time=s=>s<100?num(s,0)+' s':s<6000?num(s/60,0)+' min':num(s/3600,1)+' h';
+const esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+// Measured values of a weather station
+const W=de?{temp:'Temperatur',hum:'Luftfeuchte',wind:'Wind',gust:'Böen',dir:'Windrichtung',rain:'Regen gesamt',uv:'UV-Index',lux:'Helligkeit',low:'Batterie',weak:'schwach',ok:'OK',pts:['N','NO','O','SO','S','SW','W','NW']}
+:{temp:'Temperature',hum:'Humidity',wind:'Wind',gust:'Gusts',dir:'Wind direction',rain:'Rain total',uv:'UV index',lux:'Light',low:'Battery',weak:'low',ok:'OK',pts:['N','NE','E','SE','S','SW','W','NW']};
+const UNIT={temp:[1,' °C'],hum:[0,' %'],wind:[1,' km/h'],gust:[1,' km/h'],dir:[0,'°'],rain:[1,' mm'],uv:[0,''],lux:[0,' lx']};
+const weather=g=>{
+  const items=[...Object.keys(UNIT),'low'].filter(k=>g[k]!==undefined).map(k=>`<div><dt>${W[k]}</dt><dd>${k==='low'?(g.low?W.weak:W.ok):num(g[k],UNIT[k][0])+UNIT[k][1]+(k==='dir'?' '+W.pts[Math.round(g.dir/45)%8]:'')}</dd></div>`);
+  return items.length?`<dl class="val">${items.join('')}</dl>`:'';
+};
+document.documentElement.lang=de?'de':'en';
+$('save').textContent=T.save;$('clear').textContent=T.clear;
+
+let groups=new Map(),signals=[],noise=null,last=null,logLines=[],port=null,reader=null,wanted=false,status=T.off;
+
+// Filter: the minimum strength is set in the ESP32, the selection only affects this view
+const OTHER=['Homematic','KNX RF / Wireless M-Bus S'];
+let device=null,tries=0,timer=null;  // device: value confirmed by the ESP32
+const shown=(max,rate,name)=>{
+  if(max<+$('min').value)return false;
+  const v=$('view').value;
+  return v==='all'||(v==='weather'?rate>0&&!OTHER.includes(name):!!name&&!OTHER.includes(name));
+};
+async function send(command){
+  if(!port||!port.writable||port.writable.locked)return;
+  const w=port.writable.getWriter();
+  try{await w.write(new TextEncoder().encode('\n'+command+'\n'));}catch(e){}finally{w.releaseLock();}
+}
+// Repeats the command until the ESP32 answers, it may still be starting
+function request(command){
+  clearTimeout(timer);device=null;tries=0;
+  const attempt=()=>{
+    if(!port||device!==null)return;
+    if(tries++>=4){draw();return;}
+    send(command);timer=setTimeout(attempt,1000);
+  };
+  attempt();draw();
+}
+$('minlabel').textContent=T.min;$('viewlabel').textContent=T.view;
+for(const o of $('view').options)o.textContent=T[o.value];
+try{const v=localStorage.getItem('view');if(v&&T[v])$('view').value=v;}catch(e){}
+$('view').onchange=()=>{try{localStorage.setItem('view',$('view').value);}catch(e){}draw();};
+$('min').oninput=()=>draw();
+$('min').onchange=()=>request('min_rssi '+$('min').value);
+
+const FIELDS={temp:/^(-?[\d.]+) °C$/,hum:/^([\d.]+) %$/,wind:/^Wind ([\d.]+) km/,gust:/^Gust ([\d.]+) km/,dir:/^Direction ([\d.]+)°$/,rain:/^Rain ([\d.]+) mm$/,uv:/^UV ([\d.]+)$/,lux:/^Light ([\d.]+) lx$/,low:/^Battery low ([01])$/};
+
+// Reads the log lines of the rf_sniffer component
+function parse(raw){
+  const line=raw.replace(/\x1b\[[0-9;]*m/g,'').trimEnd();
+  if(!line)return;
+  logLines.push(line);if(logLines.length>300)logLines.shift();
+  const limit=line.match(/Minimum signal strength: (-?\d+) dBm/);
+  if(limit){device=+limit[1];$('min').value=device;draw();return;}
+  const at=line.match(/\[rf_sniffer:\d+\]: ?(.*)$/);
+  if(!at)return;
+  const text=at[1];let m;
+  if(m=text.match(/^#(\d+) \((\d+)x\): (-?[\d.]+) dBm, ([\d.]+) MHz, (\d+) ms, (?:([\d.]+) kbit\/s ?(.*)|not readable)$/)){
+    const n=+m[1],count=+m[2],rssi=+m[3],old=groups.get(n);
+    const [name,...values]=(m[7]||'').split(' | ');
+    // Values such as "6.9 °C", "73 %" or "Wind 4.2 km/h"
+    const vals={};
+    for(const v of values)for(const [k,re] of Object.entries(FIELDS)){const r=v.match(re);if(r)vals[k]=+r[1];}
+    if(old&&count<=old.count){groups.clear();}  // the ESP32 was restarted or reset
+    const g=groups.get(n)||{n,min:rssi,max:rssi,data:''};
+    Object.assign(g,{count,rssi,freq:+m[4],ms:+m[5],rate:+(m[6]||0),name,seen:Date.now(),min:Math.min(g.min,rssi),max:Math.max(g.max,rssi)});
+    Object.assign(g,vals);
+    groups.set(n,g);
+    last={vals,time:new Date(),g:n,rssi,freq:g.freq,ms:g.ms,rate:g.rate,name:g.name,data:''};
+    signals.push(last);
+  }else if(last&&(m=text.match(/^\s*((?:[0-9A-F]{2} ?)+)$/))){
+    last.data=m[1].trim();const g=groups.get(last.g);if(g)g.data=last.data;
+  }else if(m=text.match(/^\s*(\d+)x\s+#(\d+)\s+(-?\d+)\.\.\s*(-?\d+) dBm\s+([\d.]+) MHz\s+(\d+) ms\s+([\d.]+) kbit\/s\s+([0-9A-F]{4})\s+(\d+) s ago\s*(.*)$/)){
+    // The summary also fills in groups from before the connection
+    const n=+m[2],g=groups.get(n)||{n,rssi:+m[4],data:''};
+    Object.assign(g,{count:+m[1],min:+m[3],max:+m[4],freq:+m[5],ms:+m[6],rate:+m[7],name:m[10],seen:Date.now()-m[9]*1000});
+    groups.set(n,g);
+  }else if(m=text.match(/^---- \d+ signals.*\(noise (-?\d+) dBm\)/)){noise=+m[1];}
+}
+
+function draw(){
+  $('connect').textContent=wanted?T.dis:T.con;
+  $('save').disabled=!signals.length;
+  $('minval').textContent=$('min').value+' dBm';
+  $('note').textContent=!port?T.offl:device!==null?T.saved:tries>4?T.local:T.send;
+  const list=[...groups.values()].filter(g=>shown(g.max,g.rate,g.name)).sort((a,b)=>b.count-a.count||a.n-b.n);
+  const hidden=groups.size-list.length;
+  $('info').textContent=groups.size?(port?'':status+' ')+`${num(signals.length,0)} ${T.sig} · ${list.length} ${T.grp}${hidden?` (${hidden} ${T.hid})`:''}${noise===null?'':` · ${T.noise} ${noise} dBm`}`:status;
+  $('list').innerHTML=list.map(g=>{const ago=Math.max(0,(Date.now()-g.seen)/1000);
+return `<div class="g${ago<3?' new':''}"><div class="top"><span class="count">${num(g.count,0)}×</span>
+<span class="name">${esc(g.name)||(g.rate?T.unk:T.raw)} #${g.n}</span><span class="rssi">${num(g.rssi,0)} dBm</span></div>
+<div class="bar"><i style="width:${Math.max(1,100*g.count/list[0].count)}%"></i></div>
+${weather(g)}
+<div class="meta">${T.ago} ${time(ago)}${de?'':' ago'} · ${num(g.freq,2)} MHz · ${num(g.ms,0)} ms${g.rate?` · ${num(g.rate,1)} kbit/s`:''} · ${num(g.min,0)} … ${num(g.max,0)} dBm</div>
+${g.data?`<code>${g.data}</code>`:''}</div>`}).join('');
+  $('log').textContent=logLines.slice(-100).join('\n');
+}
+
+// Android phones often offer no serial ports to the browser. There, the USB port of the
+// ESP32 (standard CDC-ACM) is accessed directly. This class behaves like a SerialPort.
+class UsbPort{
+  constructor(device){this.device=device;this.readable=null;this.writable=null;}
+  async open({baudRate}){
+    const d=this.device;
+    await d.open();
+    try{
+      if(!d.configuration)await d.selectConfiguration(1);
+      const find=c=>d.configuration.interfaces.find(i=>i.alternates[0].interfaceClass===c);
+      const control=find(2),data=find(10);
+      if(!control||!data)throw new Error('no serial interface');
+      this.control=control.interfaceNumber;
+      await d.claimInterface(this.control);
+      await d.claimInterface(data.interfaceNumber);
+      const ends=data.alternates[0].endpoints,input=ends.find(e=>e.direction==='in'),output=ends.find(e=>e.direction==='out');
+      const coding=new DataView(new ArrayBuffer(7));
+      coding.setUint32(0,baudRate,true);coding.setUint8(6,8);
+      await this.command(0x20,0,coding.buffer);
+      await this.command(0x22,3);  // DTR and RTS together, a single one would reset the ESP32
+      this.readable=new ReadableStream({pull:async c=>{
+        try{
+          const res=await d.transferIn(input.endpointNumber,input.packetSize);
+          if(res.status==='stall')await d.clearHalt('in',input.endpointNumber);
+          c.enqueue(res.data?new Uint8Array(res.data.buffer,res.data.byteOffset,res.data.byteLength):new Uint8Array());
+        }catch(e){try{c.error(new DOMException('USB connection lost','NetworkError'));}catch(x){}}
+      }},{highWaterMark:0});
+      this.writable=new WritableStream({write:b=>d.transferOut(output.endpointNumber,b)});
+    }catch(e){await d.close().catch(()=>{});throw e;}
+  }
+  command(request,value,data=new ArrayBuffer(0)){
+    return this.device.controlTransferOut({requestType:'class',recipient:'interface',request,value,index:this.control},data);
+  }
+  async close(){this.readable=this.writable=null;await this.device.close();}
+}
+const android=/Android/i.test(navigator.userAgent);
+const useUsb='usb' in navigator&&(android||!('serial' in navigator));
+const access=useUsb?{
+  choose:async()=>new UsbPort(await navigator.usb.requestDevice({filters:[{vendorId:0x303a},{classCode:2}]})),
+  known:async()=>(await navigator.usb.getDevices()).map(d=>new UsbPort(d)),
+  onconnect:f=>navigator.usb.addEventListener('connect',e=>f(new UsbPort(e.device))),
+}:'serial' in navigator?{
+  choose:()=>navigator.serial.requestPort(),
+  known:()=>navigator.serial.getPorts(),
+  onconnect:f=>navigator.serial.addEventListener('connect',e=>f(e.target)),
+}:null;
+
+// A phone would switch off the screen and pause the page
+async function keepAwake(){
+  if(android&&port&&document.visibilityState==='visible')try{await navigator.wakeLock.request('screen');}catch(e){}
+}
+document.addEventListener('visibilitychange',keepAwake);
+
+async function open(p){
+  if(port||!wanted)return;
+  port=p;
+  try{await p.open({baudRate:115200,bufferSize:16384});}
+  catch(e){port=null;wanted=false;status=T.busy;draw();return;}
+  status=T.wait;request('status');keepAwake();
+  const dec=new TextDecoder();let buf='';
+  try{
+    while(p.readable&&wanted){
+      reader=p.readable.getReader();
+      try{
+        for(;;){
+          const {value,done}=await reader.read();
+          if(done)break;
+          buf+=dec.decode(value,{stream:true});
+          const parts=buf.split('\n');buf=parts.pop();
+          if(buf.length>4096)buf='';
+          parts.forEach(parse);
+        }
+      }catch(e){if(e.name==='NetworkError')break;}  // unplugged; other errors only lose some bytes
+      finally{reader.releaseLock();reader=null;}
+    }
+  }finally{
+    try{await p.close();}catch(e){}
+    port=null;device=null;clearTimeout(timer);status=wanted?T.lost:T.off;draw();
+  }
+}
+
+$('connect').onclick=async()=>{
+  if(wanted){wanted=false;status=T.off;if(reader)await reader.cancel().catch(()=>{});draw();return;}
+  let p;
+  try{p=await access.choose();}catch(e){return;}  // selection cancelled
+  wanted=true;open(p);
+};
+$('clear').onclick=()=>{if(confirm(T.ask)){groups.clear();signals=[];last=null;draw();}};
+$('save').onclick=()=>{
+  const cell=v=>`"${String(v).replace(/"/g,'""')}"`;
+  const pad=v=>String(v).padStart(2,'0');
+  const stamp=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const dec=v=>de?String(v).replace('.',','):v;
+  const rows=[['time','group','type','rssi_dbm','frequency_mhz','duration_ms','kbit_s','temperature_c','humidity','wind_kmh','gust_kmh','direction_deg','rain_mm','uv_index','light_lx','battery_low','data'],
+    ...signals.filter(s=>shown(s.rssi,s.rate,s.name)).map(s=>[stamp(s.time),s.g,s.name,dec(s.rssi),dec(s.freq),s.ms,dec(s.rate),...Object.keys(FIELDS).map(k=>dec(s.vals[k]??'')),s.data])];
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv'}));
+  a.download=`rf-sniffer_${stamp(new Date()).replace(/[: ]/g,'-')}.csv`;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+};
+if(access){
+  // Connects by itself if the browser remembers the port
+  access.known().then(p=>{if(p.length===1&&!wanted){wanted=true;open(p[0]);}}).catch(()=>{});
+  access.onconnect(p=>{if(wanted)setTimeout(()=>open(p),500);});
+}else{status=isSecureContext?T.no:T.https;$('connect').disabled=true;}
+// Keeps the page available without internet when it is opened from an https address
+if(location.protocol==='https:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+draw();setInterval(draw,1000);
+</script></body></html>
