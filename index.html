@@ -25,7 +25,7 @@ button:disabled{opacity:.5;cursor:default}
 input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--bar)}
 select{font:inherit;width:100%;min-height:44px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
 #note{color:var(--dim);font-size:.9rem}
-#version{color:var(--dim);font-size:.8rem}#copy{margin-bottom:8px}
+#version{color:var(--dim);font-size:.8rem}.logbuttons{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 #info{color:var(--dim);margin:8px 0 16px;font-size:.9rem}
 .g{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
 .g.new{background:var(--hot)}
@@ -47,12 +47,12 @@ pre{max-height:320px;overflow:auto;background:var(--card);border:1px solid var(-
 <input id="min" type="range" min="-115" max="-50" step="1" value="-100"><div id="note"></div></div>
 <div><label for="view" id="viewlabel"></label><select id="view"><option value="all"></option><option value="weather"></option><option value="known"></option></select></div></section>
 <div id="info"></div><div id="list"></div>
-<details><summary>Log</summary><button id="copy"></button><pre id="log"></pre></details><p id="version">Version 2</p></main>
+<details><summary>Log</summary><div class="logbuttons"><button id="savelog" disabled></button><button id="copy"></button></div><pre id="log"></pre></details><p id="version">Version 6</p></main>
 <script>
 const de=navigator.language.startsWith('de');
-const T=de?{min:'Mindeststärke',view:'Anzeigen',all:'Alle Signale',weather:'Wetterstationen und Unbekannte',known:'Nur erkannte Wetterstationen',saved:'Im ESP32 eingestellt.',send:'Wird übertragen …',local:'Filtert nur diese Anzeige. Für die Einstellung im ESP32 die aktuelle Firmware installieren.',offl:'Filtert nur diese Anzeige, bis der ESP32 verbunden ist.',hid:'ausgeblendet',miss:'nicht übertragen',copy:'Log kopieren',copied:'Kopiert',con:'Mit USB verbinden',dis:'Trennen',save:'Als CSV speichern',clear:'Anzeige leeren',ask:'Alle Signale aus der Anzeige löschen?',sig:'Signale seit Verbindung',grp:'Gruppen',noise:'Rauschen',unk:'Unbekannt',raw:'Nicht lesbar',ago:'vor',
+const T=de?{match:'von 80 Pulsen passen zur WH1080',bad:'gestört',min:'Mindeststärke',view:'Anzeigen',all:'Alle Signale',weather:'Wetterstationen und Unbekannte',known:'Nur erkannte Wetterstationen',saved:'Im ESP32 eingestellt.',send:'Wird übertragen …',local:'Filtert nur diese Anzeige. Für die Einstellung im ESP32 die aktuelle Firmware installieren.',offl:'Filtert nur diese Anzeige, bis der ESP32 verbunden ist.',hid:'ausgeblendet',miss:'nicht übertragen',savelog:'Log speichern',copy:'Log kopieren',copied:'Kopiert',con:'Mit USB verbinden',dis:'Trennen',save:'Als CSV speichern',clear:'Anzeige leeren',ask:'Alle Signale aus der Anzeige löschen?',sig:'Signale seit Verbindung',grp:'Gruppen',noise:'Rauschen',unk:'Unbekannt',raw:'Nicht lesbar',ago:'vor',
 off:'Nicht verbunden.',wait:'Verbunden, warte auf Signale …',lost:'USB-Verbindung unterbrochen. Sobald der ESP32 wieder steckt, geht es weiter.',busy:'Der Anschluss lässt sich nicht öffnen. Ist er noch in einem anderen Programm offen, z. B. im Device Builder?',no:'Dieser Browser kann nicht auf USB zugreifen. Bitte Chrome, Edge oder Brave auf einem Computer oder Chrome auf Android verwenden.',https:'Als Datei geöffnet darf die Seite hier nicht auf USB zugreifen. Bitte über eine https-Adresse öffnen.'}
-:{min:'Minimum strength',view:'Show',all:'All signals',weather:'Weather stations and unknown',known:'Recognised weather stations only',saved:'Set in the ESP32.',send:'Sending …',local:'Only filters this view. Install the current firmware to change the setting in the ESP32.',offl:'Only filters this view until the ESP32 is connected.',hid:'hidden',miss:'lost on USB',copy:'Copy log',copied:'Copied',con:'Connect USB',dis:'Disconnect',save:'Save as CSV',clear:'Clear view',ask:'Remove all signals from the view?',sig:'signals since connecting',grp:'groups',noise:'noise',unk:'Unknown',raw:'Not readable',ago:'last',
+:{match:'of 80 pulses match a WH1080',bad:'damaged',min:'Minimum strength',view:'Show',all:'All signals',weather:'Weather stations and unknown',known:'Recognised weather stations only',saved:'Set in the ESP32.',send:'Sending …',local:'Only filters this view. Install the current firmware to change the setting in the ESP32.',offl:'Only filters this view until the ESP32 is connected.',hid:'hidden',miss:'lost on USB',savelog:'Save log',copy:'Copy log',copied:'Copied',con:'Connect USB',dis:'Disconnect',save:'Save as CSV',clear:'Clear view',ask:'Remove all signals from the view?',sig:'signals since connecting',grp:'groups',noise:'noise',unk:'Unknown',raw:'Not readable',ago:'last',
 off:'Not connected.',wait:'Connected, waiting for signals …',lost:'USB connection lost. It continues as soon as the ESP32 is plugged in again.',busy:'The port cannot be opened. Is it still open in another program, e.g. the Device Builder?',no:'This browser cannot access USB. Please use Chrome, Edge or Brave on a computer or Chrome on Android.',https:'Opened as a file, this page may not access USB here. Please open it from an https address.'};
 const $=i=>document.getElementById(i);
 const num=(v,d)=>v.toLocaleString(de?'de-DE':'en-GB',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -74,10 +74,11 @@ let groups=new Map(),signals=[],missed=0,noise=null,last=null,logLines=[],port=n
 // Filter: the minimum strength is set in the ESP32, the selection only affects this view
 const OTHER=['Homematic','KNX RF / Wireless M-Bus S'];
 let device=null,tries=0,timer=null;  // device: value confirmed by the ESP32
-const shown=(max,rate,name)=>{
+// Long signals without a readable content may be weather stations of an unknown type
+const shown=(max,rate,name,ms,match)=>{
   if(max<+$('min').value)return false;
   const v=$('view').value;
-  return v==='all'||(v==='weather'?rate>0&&!OTHER.includes(name):!!name&&!OTHER.includes(name));
+  return v==='all'||(v==='weather'?(rate>0||ms>=100||match>0)&&!OTHER.includes(name):!!name&&!OTHER.includes(name));
 };
 async function send(command){
   if(!port||!port.writable||port.writable.locked)return;
@@ -103,11 +104,13 @@ $('min').onchange=()=>request('min_rssi '+$('min').value);
 
 const FIELDS={temp:/^(-?[\d.]+) °C$/,hum:/^([\d.]+) %$/,wind:/^Wind ([\d.]+) km/,gust:/^Gust ([\d.]+) km/,dir:/^Direction ([\d.]+)°$/,rain:/^Rain ([\d.]+) mm$/,uv:/^UV ([\d.]+)$/,lux:/^Light ([\d.]+) lx$/,low:/^Battery low ([01])$/};
 
+const label=s=>s.replace('(damaged)',`(${T.bad})`);
 // Reads the log lines of the rf_sniffer component
 function parse(raw){
   const line=raw.replace(/\x1b\[[0-9;]*m/g,'').trimEnd();
   if(!line)return;
-  logLines.push(line);if(logLines.length>300)logLines.shift();
+  // Several hours of reception fit into this limit
+  logLines.push(new Date().toTimeString().slice(0,8)+' '+line);if(logLines.length>20000)logLines.splice(0,1000);
   const limit=line.match(/Minimum signal strength: (-?\d+) dBm/);
   if(limit){device=+limit[1];$('min').value=device;draw();return;}
   const at=line.match(/\[rf_sniffer:\d+\]: ?(.*)$/);
@@ -115,7 +118,7 @@ function parse(raw){
   const text=at[1];let m;
   if(m=text.match(/^#(\d+) \((\d+)x\): (-?[\d.]+) dBm, ([\d.]+) MHz, (\d+) ms, (?:([\d.]+) kbit\/s ?(.*)|not readable)$/)){
     const n=+m[1],count=+m[2],rssi=+m[3],old=groups.get(n);
-    const [name,...values]=(m[7]||'').split(' | ');
+    const [type,...values]=(m[7]||'').split(' | '),name=label(type);
     // Values such as "6.9 °C", "73 %" or "Wind 4.2 km/h"
     const vals={};
     for(const v of values)for(const [k,re] of Object.entries(FIELDS)){const r=v.match(re);if(r)vals[k]=+r[1];}
@@ -127,23 +130,25 @@ function parse(raw){
     groups.set(n,g);
     last={vals,time:new Date(),g:n,rssi,freq:g.freq,ms:g.ms,rate:g.rate,name:g.name,data:''};
     signals.push(last);
+  }else if(last&&(m=text.match(/^\s*WH1080: (\d+) of 80 pulses match$/))){
+    last.match=+m[1];const g=groups.get(last.g);if(g)g.match=Math.max(g.match||0,last.match);
   }else if(last&&(m=text.match(/^\s*((?:[0-9A-F]{2} ?)+)$/))){
     last.data=m[1].trim();const g=groups.get(last.g);if(g)g.data=last.data;
   }else if(m=text.match(/^\s*(\d+)x\s+#(\d+)\s+(-?\d+)\.\.\s*(-?\d+) dBm\s+([\d.]+) MHz\s+(\d+) ms\s+([\d.]+) kbit\/s\s+([0-9A-F]{4})\s+(\d+) s ago\s*(.*)$/)){
     // The summary also fills in groups from before the connection
     const n=+m[2],old=groups.get(n),g=old||{n,rssi:+m[4],data:''};
     if(old&&+m[1]>old.count)missed+=+m[1]-old.count;
-    Object.assign(g,{count:+m[1],min:+m[3],max:+m[4],freq:+m[5],ms:+m[6],rate:+m[7],name:m[10],seen:Date.now()-m[9]*1000});
+    Object.assign(g,{count:+m[1],min:+m[3],max:+m[4],freq:+m[5],ms:+m[6],rate:+m[7],name:label(m[10]),seen:Date.now()-m[9]*1000});
     groups.set(n,g);
   }else if(m=text.match(/^---- \d+ signals.*\(noise (-?\d+) dBm\)/)){noise=+m[1];}
 }
 
 function draw(){
   $('connect').textContent=wanted?T.dis:T.con;
-  $('save').disabled=!signals.length;
+  $('save').disabled=!signals.length;$('savelog').disabled=!logLines.length;
   $('minval').textContent=$('min').value+' dBm';
   $('note').textContent=!port?T.offl:device!==null?T.saved:tries>4?T.local:T.send;
-  const list=[...groups.values()].filter(g=>shown(g.max,g.rate,g.name)).sort((a,b)=>b.count-a.count||a.n-b.n);
+  const list=[...groups.values()].filter(g=>shown(g.max,g.rate,g.name,g.ms,g.match)).sort((a,b)=>b.count-a.count||a.n-b.n);
   const hidden=groups.size-list.length;
   $('info').textContent=groups.size?(port?'':status+' ')+`${num(signals.length,0)} ${T.sig}${missed?` · ${num(missed,0)} ${T.miss}`:''} · ${list.length} ${T.grp}${hidden?` (${hidden} ${T.hid})`:''}${noise===null?'':` · ${T.noise} ${noise} dBm`}`:status;
   $('list').innerHTML=list.map(g=>{const ago=Math.max(0,(Date.now()-g.seen)/1000);
@@ -152,6 +157,7 @@ return `<div class="g${ago<3?' new':''}"><div class="top"><span class="count">${
 <div class="bar"><i style="width:${Math.max(1,100*g.count/list[0].count)}%"></i></div>
 ${weather(g)}
 <div class="meta">${T.ago} ${time(ago)}${de?'':' ago'} · ${num(g.freq,2)} MHz · ${num(g.ms,0)} ms${g.rate?` · ${num(g.rate,1)} kbit/s`:''} · ${num(g.min,0)} … ${num(g.max,0)} dBm</div>
+${g.match?`<div class="meta"><b>${g.match} ${T.match}</b></div>`:''}
 ${g.data?`<code>${g.data}</code>`:''}</div>`}).join('');
   $('log').textContent=logLines.slice(-100).join('\n');
 }
@@ -251,19 +257,24 @@ $('connect').onclick=async()=>{
   wanted=true;open(p);
 };
 $('copy').textContent=T.copy;
-$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('info').textContent+'\n'+logLines.join('\n'));$('copy').textContent=T.copied;setTimeout(()=>$('copy').textContent=T.copy,2000);}catch(e){}};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('info').textContent+'\n'+logLines.slice(-300).join('\n'));$('copy').textContent=T.copied;setTimeout(()=>$('copy').textContent=T.copy,2000);}catch(e){}};
 $('clear').onclick=()=>{if(confirm(T.ask)){groups.clear();signals=[];missed=0;last=null;draw();}};
+const pad=v=>String(v).padStart(2,'0');
+const stamp=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+function download(text,type,extension){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type}));
+  a.download=`rf-sniffer_${stamp(new Date()).replace(/[: ]/g,'-')}.${extension}`;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+$('savelog').textContent=T.savelog;
+$('savelog').onclick=()=>download($('info').textContent+'\r\n'+logLines.join('\r\n'),'text/plain','txt');
 $('save').onclick=()=>{
   const cell=v=>`"${String(v).replace(/"/g,'""')}"`;
-  const pad=v=>String(v).padStart(2,'0');
-  const stamp=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   const dec=v=>de?String(v).replace('.',','):v;
-  const rows=[['time','group','type','rssi_dbm','frequency_mhz','duration_ms','kbit_s','temperature_c','humidity','wind_kmh','gust_kmh','direction_deg','rain_mm','uv_index','light_lx','battery_low','data'],
-    ...signals.filter(s=>shown(s.rssi,s.rate,s.name)).map(s=>[stamp(s.time),s.g,s.name,dec(s.rssi),dec(s.freq),s.ms,dec(s.rate),...Object.keys(FIELDS).map(k=>dec(s.vals[k]??'')),s.data])];
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv'}));
-  a.download=`rf-sniffer_${stamp(new Date()).replace(/[: ]/g,'-')}.csv`;a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+  const rows=[['time','group','type','rssi_dbm','frequency_mhz','duration_ms','kbit_s','temperature_c','humidity','wind_kmh','gust_kmh','direction_deg','rain_mm','uv_index','light_lx','battery_low','data','wh1080_pulses'],
+    ...signals.filter(s=>shown(s.rssi,s.rate,s.name,s.ms,s.match)).map(s=>[stamp(s.time),s.g,s.name,dec(s.rssi),dec(s.freq),s.ms,dec(s.rate),...Object.keys(FIELDS).map(k=>dec(s.vals[k]??'')),s.data,s.match??''])];
+  download(rows.map(r=>r.map(cell).join(';')).join('\r\n'),'text/csv','csv');
 };
 if(access){
   // Connects by itself if the browser remembers the port
